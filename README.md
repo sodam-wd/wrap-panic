@@ -47,7 +47,7 @@ assets/     게임 이미지 (PNG)
 
 ## 실행
 
-Node.js 20 이상이 필요합니다.
+Node.js 24 이상(npm 11)이 필요합니다.
 
 ```bash
 npm ci
