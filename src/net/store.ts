@@ -6,7 +6,7 @@ import type { Gift, Mode, Operation, OperationDraft, Settings } from '@shared/ty
 import { normalizeNickname, roomsUrl, serverBase } from './config';
 import { LocalTransport } from './LocalTransport';
 import { dropProvisional, markRemoved, mergeOps, provisionalOps } from './merge';
-import { loadPrefs, savePrefs } from './prefs';
+import { clearSession, loadActiveRoom, loadPrefs, savePrefs } from './prefs';
 import { WsTransport } from './WsTransport';
 
 export type ConnStatus = TransportStatus | 'idle';
@@ -39,6 +39,8 @@ export interface NetState {
   sendOps(giftId: string, drafts: OperationDraft[]): void;
   undo(giftId: string, opId: string): void;
   leave(): void;
+  /** After a page reload: rejoin the room this tab was in (token from sessionStorage). Returns true if started. */
+  resumeRoom(): boolean;
   retry(): void;
   clearNotice(): void;
   setPrefs(p: Partial<Prefs>): void;
@@ -231,6 +233,8 @@ export const useNet = create<NetState>((set, get) => {
 
     leave() {
       const t = get().transport;
+      const code = get().roomCode;
+      if (code && get().kind === 'ws') clearSession(code);
       for (const u of unsubs) u();
       unsubs = [];
       if (t) {
@@ -238,6 +242,16 @@ export const useNet = create<NetState>((set, get) => {
         t.close();
       }
       set({ transport: null, kind: null, status: 'idle', view: null, playerId: null, roomCode: null, closedReason: null, pendingSettings: null });
+    },
+
+    resumeRoom() {
+      if (get().transport) return false;
+      const base = serverBase();
+      const active = loadActiveRoom();
+      if (!base || !active) return false;
+      set({ pendingSettings: null });
+      attach(new WsTransport(base, active.code, active.session.nickname), 'ws', active.code);
+      return true;
     },
 
     retry() {
