@@ -1,0 +1,21 @@
+# WRAP PANIC! backend: Cloudflare Workers + Durable Objects (SQLite backend) + WebSocket Hibernation.
+# No account ids / secrets here. Deploy with a local `wrangler login` session.
+name = "wrap-panic"
+main = "src/index.ts"
+compatibility_date = "2026-11-20"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://sodam-wd.github.io,http://localhost:5173,http://127.0.0.1:5173"
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "RoomDO"
+
+# Free plan: Durable Objects must use the SQLite storage backend.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RoomDO"]
+
+[observability]
+enabled = false
