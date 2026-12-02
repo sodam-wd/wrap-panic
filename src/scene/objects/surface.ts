@@ -6,6 +6,8 @@ import { OBJECT_IDS, type ObjectType } from '../../../shared/objects';
 import { SURFACE_SAMPLES } from '../../../shared/surface';
 import type { SurfaceSamples } from '../../game/footprint';
 import { MODEL_BUILDERS } from './models';
+import { OBJECT_SCALE } from './scale';
+import type { BoxFrame } from '../../game/boxGeom';
 
 export interface ObjectData {
   type: ObjectType;
@@ -188,4 +190,9 @@ export function getSurfaceSamples(type: ObjectType): SurfaceSamples {
 
 export function allObjectTypes(): readonly ObjectType[] {
   return OBJECT_IDS;
+}
+
+/** Where boxes sit for this object: world scale (OBJECT_SCALE) and floor = lowest local y. */
+export function getBoxFrame(type: ObjectType): BoxFrame {
+  return { scale: OBJECT_SCALE[type] ?? 1, floorY: getObjectData(type).minY };
 }

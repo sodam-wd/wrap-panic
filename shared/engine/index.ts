@@ -25,8 +25,10 @@ import {
   type JudgeCriterionId,
   type ObjectType,
 } from '../objects';
+import { boxFitFor } from '../boxes';
 import type { ClientMsg, ClientView, ErrorCode, ServerMsg } from '../protocol';
 import { computeTeamAutoScores } from '../scoring';
+import { SURFACE_SAMPLES } from '../surface';
 import type {
   FactoryView,
   Gift,
@@ -101,6 +103,8 @@ interface State {
 
 const JUDGE_IDS = JUDGE_CRITERIA.map((c) => c.id) as JudgeCriterionId[];
 const AUTO_IDS = AUTO_CRITERIA.map((c) => c.id) as AutoCriterionId[];
+/** Every surface sample index: cells of a closed (snug/loose) box. */
+const ALL_CELLS: readonly number[] = Array.from({ length: SURFACE_SAMPLES }, (_, i) => i);
 /** Phases during which a disconnected station player pauses the whole room. */
 const PAUSE_PHASES: Phase[] = ['vote', 'confirm', 'rotate', 'countdown', 'work', 'transfer'];
 const PLAY_PHASES: Phase[] = ['vote', 'confirm', 'rotate', 'countdown', 'work', 'transfer', 'judge'];
@@ -849,6 +853,16 @@ class GameEngine implements Engine {
     }));
     // seq must be increasing within the gift
     stamped.forEach((o, i) => (o.seq = g.operations.length + i));
+    // Paper 'box': the authority decides fit from the gift's earlier live boxes (including earlier
+    // ops of this same message). Fit is fixed at placement: undoing an inner box later does not recompute it.
+    // Closed boxes (snug/loose) cover the whole surface; open/torn keep the client's (validated) cells.
+    stamped.forEach((o, i) => {
+      if (o.tool !== 'paper' || o.variant !== 'box' || !o.geometry.box) return;
+      const before = g.operations.concat(stamped.slice(0, i));
+      const fit = boxFitFor(g.objectType, o.geometry.box.shape, o.geometry.box.size, before);
+      o.geometry = { ...o.geometry, box: { ...o.geometry.box, fit } };
+      if (fit === 'snug' || fit === 'loose') o.geometry.cells = ALL_CELLS.slice();
+    });
     g.operations.push(...stamped);
     for (const to of this.opRecipients(g)) this.send(to, { t: 'ops', giftId: g.id, ops: stamped });
   }

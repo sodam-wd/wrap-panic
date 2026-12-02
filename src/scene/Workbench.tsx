@@ -3,14 +3,15 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { TEAMS, UI_COLORS, type ToolId } from '../../shared/constants';
+import { MATERIAL_COLORS, TEAMS, UI_COLORS, type BoxShape, type ToolId } from '../../shared/constants';
 import type { Gift, Operation, OperationDraft, Vec3 } from '../../shared/types';
 import { rotForDirection } from '../game/footprint';
-import { buildAtPoint, buildPenStroke, buildTape, createOpIdGenerator, type BuildCtx, type SurfaceHit } from '../game/opBuilder';
+import { buildAtPoint, buildPenStroke, buildTape, createOpIdGenerator, ctxHullFactor, type BuildCtx, type SurfaceHit } from '../game/opBuilder';
+import { boxGhostEdges, hullProxyGeometry } from './boxMesh';
 import type { ToolOptions } from '../game/toolOptions';
 import { Lights, useGiftRenderer } from './common';
-import type { GiftRenderer } from './GiftRenderer';
-import { getSurfaceSamples } from './objects/surface';
+import { PREVIEW_OP_ID, type GiftRenderer } from './GiftRenderer';
+import { getBoxFrame, getSurfaceSamples } from './objects/surface';
 import { quality, type GraphicsLevel } from './quality';
 import { tileTexture } from './textures';
 import { lambert } from './wrapMaterial';
@@ -27,10 +28,31 @@ export interface WorkbenchCanvasProps {
 }
 
 const PIVOT_Y = 1.18;
+/** Tap = pointer moved less than this (px) between down and up. */
+const TAP_SLOP_PX = 12;
+/** Camera distance per world radius of the framed gift (4.9 = the old default for a radius-1 object). */
+const ZOOM_PER_RADIUS = 4.9;
+const ZOOM_REL_MIN = 2.6 / 4.9;
+const ZOOM_REL_MAX = 7.5 / 4.9;
+/** Gap between the gift's floor and the table top (belt top is at 0.06). */
+const FLOOR_GAP = 0.07;
 const SLIDE_SEC = 0.9;
 const PENDING_TTL_MS = 5000;
-const TAP_SLOP_PX = 12;
 const CAM_DIR = new THREE.Vector3(0, 0.62, 1).normalize();
+/** How long the rotation ghost stays at the screen center after the angle changes (mobile has no hover). */
+const ROT_GHOST_MS = 1500;
+
+
+/** Tools/modes that show a translucent placement ghost. */
+function ghostable(tool: ToolId, o: ToolOptions): boolean {
+  if (tool === 'paper') return o.paper.mode === 'patch';
+  if (tool === 'pen') return o.pen.mode === 'text' && o.pen.text.trim().length > 0;
+  return tool === 'tape' || tool === 'ribbon' || tool === 'sticker';
+}
+
+function rotDegOf(tool: ToolId, o: ToolOptions): number {
+  return tool === 'scissors' ? 0 : (o[tool] as { rotDeg?: number }).rotDeg ?? 0;
+}
 
 export function WorkbenchCanvas(props: WorkbenchCanvasProps) {
   const [rotateMode, setRotateMode] = useState(false);
@@ -88,6 +110,8 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
 
   // ── optimistic pending drafts + live previews ──
   const [pending, setPending] = useState<{ op: Operation; at: number }[]>([]);
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
   const [preview, setPreview] = useState<Operation | null>(null);
   const pendingSeq = useRef(1e9);
   useEffect(() => {
@@ -134,7 +158,14 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
 
   const pivot = useRef<THREE.Group>(null);
   const leavePivot = useRef<THREE.Group>(null);
-  const zoom = useRef(4.9);
+  /** User zoom relative to the auto framing (pinch / wheel). */
+  const zoomRel = useRef(1);
+  /** Smoothed framing (object + outermost box + box ghost): radius, center height, center-to-floor depth. */
+  const framed = useRef({ radius: 1, cy: 0, down: 1 });
+  // Box ghost (paper mode 'box') can be larger than the gift: frame it too.
+  const ghostSpec = useRef<{ shape: BoxShape; size: number } | null>(null);
+  const po = props.toolOptions.paper;
+  ghostSpec.current = props.interactive && props.tool === 'paper' && po.mode === 'box' ? { shape: po.boxShape, size: po.boxSize } : null;
   const teamRef = useRef(0);
   if (gift) teamRef.current = gift.team;
 
@@ -145,12 +176,59 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
       if (slide.current >= 1 && leaving) setLeaving(null);
     }
     const e = 1 - Math.pow(1 - slide.current, 3);
-    if (pivot.current) pivot.current.position.x = (1 - e) * -4.5;
-    if (leavePivot.current) leavePivot.current.position.x = e * 4.5;
-    const target = new THREE.Vector3(0, PIVOT_Y, 0);
-    camera.position.copy(target).addScaledVector(CAM_DIR, zoom.current);
+    // Frame the object + outermost box (world size, OBJECT_SCALE): small objects get zoomed in, the gift's
+    // floor rests on the table, and it rotates around the center of the whole gift (boxes rise above the object).
+    const R = currentRef.current;
+    const want = R ? R.frameInfo(ghostSpec.current) : framed.current;
+    const f = framed.current;
+    const kk = Math.min(1, dt * 6);
+    f.radius += (want.radius - f.radius) * kk;
+    f.cy += (want.cy - f.cy) * kk;
+    f.down += (want.down - f.down) * kk;
+    const fr = f.radius;
+    const centerY = f.down + FLOOR_GAP;
+    if (pivot.current) {
+      pivot.current.position.x = (1 - e) * -4.5 * Math.max(0.4, fr);
+      pivot.current.position.y = centerY;
+    }
+    if (R) R.group.position.set(0, f.cy, 0).applyQuaternion(R.group.quaternion).negate();
+    if (leavePivot.current && leavingR) {
+      const lf = leavingR.frameInfo();
+      leavePivot.current.position.x = e * 4.5 * Math.max(0.4, fr);
+      leavePivot.current.position.y = lf.down + FLOOR_GAP;
+      leavingR.group.position.set(0, lf.cy, 0).applyQuaternion(leavingR.group.quaternion).negate();
+    }
+    const dist = ZOOM_PER_RADIUS * fr * zoomRel.current;
+    const target = new THREE.Vector3(0, centerY, 0);
+    camera.position.copy(target).addScaledVector(CAM_DIR, dist);
     camera.lookAt(target);
+    const near = Math.max(0.01, dist * 0.04);
+    const cam = camera as THREE.PerspectiveCamera;
+    if (Math.abs(cam.near - near) > near * 0.05) {
+      cam.near = near;
+      cam.updateProjectionMatrix();
+    }
+
   });
+
+  // ── rotation ghost (mobile): show the ghost at the screen center briefly when the angle changes ──
+  const api = useRef<{ centerGhost(): boolean; clearGhost(): void } | null>(null);
+  /** Last tap position (object-local): the rotation ghost shows there when the angle changes. */
+  const lastTap = useRef<{ giftId: string; hit: SurfaceHit } | null>(null);
+  const rotKey = `${props.tool}|${rotDegOf(props.tool, props.toolOptions)}`;
+  const firstRot = useRef(true);
+  useEffect(() => {
+    if (firstRot.current) {
+      firstRot.current = false;
+      return;
+    }
+    if (!api.current?.centerGhost()) return;
+    const t = setTimeout(() => api.current?.clearGhost(), ROT_GHOST_MS);
+    return () => clearTimeout(t);
+  }, [rotKey]);
+  useEffect(() => {
+    if (!props.interactive || !ghostable(props.tool, props.toolOptions)) setPreview(null);
+  }, [props.interactive, props.tool, props.toolOptions]);
 
   // ── input ──
   const nextId = useMemo(() => createOpIdGenerator(myId), [myId]);
@@ -175,8 +253,19 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
 
     const ctx = (): BuildCtx | null => {
       const g = propsRef.current.gift;
-      return g ? { giftId: g.id, samples: getSurfaceSamples(g.objectType), nextId } : null;
+      if (!g) return null;
+      const own = pendingRef.current.filter((x) => x.op.giftId === g.id).map((x) => x.op);
+      return {
+        giftId: g.id,
+        samples: getSurfaceSamples(g.objectType),
+        frame: getBoxFrame(g.objectType),
+        nextId,
+        hull: currentRef.current?.hull ?? null,
+        objectType: g.objectType,
+        ops: own.length ? [...g.operations, ...own] : g.operations,
+      };
     };
+    const previewNextId = () => PREVIEW_OP_ID;
     const pick = (cx: number, cy: number): SurfaceHit | null => {
       const R = currentRef.current;
       if (!R || slide.current < 1) return null;
@@ -208,7 +297,7 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
       R.group.quaternion.premultiply(qy).premultiply(qx).normalize();
     };
     const zoomBy = (f: number) => {
-      zoom.current = Math.min(7.5, Math.max(2.6, zoom.current * f));
+      zoomRel.current = Math.min(ZOOM_REL_MAX, Math.max(ZOOM_REL_MIN, zoomRel.current * f));
     };
     const toolActive = () => {
       const p = propsRef.current;
@@ -218,7 +307,44 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
       st = {};
       setPreview(null);
     };
-    const tempOp = (d: OperationDraft | null) => (d ? toOp({ ...d, id: '__preview__' }, propsRef.current.myId, 2e9) : null);
+    const tempOp = (d: OperationDraft | null) => (d ? toOp({ ...d, id: PREVIEW_OP_ID }, propsRef.current.myId, 2e9) : null);
+    /** Draft a tap would place at hit (camera-up rot + user rotation offset inside the builders). */
+    const tapDraft = (c: BuildCtx, hit: SurfaceHit): OperationDraft | null => {
+      const p = propsRef.current;
+      if (p.tool === 'scissors') return null;
+      if (p.tool === 'tape') return buildTape(c, p.toolOptions.tape, hit, null, screenUpRot(hit.n));
+      return buildAtPoint(c, p.tool, p.toolOptions, hit, screenUpRot(hit.n));
+    };
+    const ghostAt = (hit: SurfaceHit | null) => {
+      const p = propsRef.current;
+      const c = ctx();
+      if (!hit || !c || !ghostable(p.tool, p.toolOptions)) {
+        setPreview(null);
+        return;
+      }
+      setPreview(tempOp(tapDraft({ ...c, nextId: previewNextId }, hit)));
+    };
+    let hoverRaf = 0;
+    let hoverXY: { x: number; y: number } | null = null;
+    const onHover = () => {
+      hoverRaf = 0;
+      if (!hoverXY || pointers.size > 0 || !toolActive()) return;
+      ghostAt(pick(hoverXY.x, hoverXY.y));
+    };
+    api.current = {
+      centerGhost: () => {
+        if (pointers.size > 0 || !toolActive()) return false;
+        const g = propsRef.current.gift;
+        const r = el.getBoundingClientRect();
+        const h = lastTap.current && lastTap.current.giftId === g?.id ? lastTap.current.hit : pick(r.left + r.width / 2, r.top + r.height / 2);
+        if (!h) return false;
+        ghostAt(h);
+        return true;
+      },
+      clearGhost: () => {
+        if (pointers.size === 0) setPreview(null);
+      },
+    };
 
     const onDown = (e: PointerEvent) => {
       el.setPointerCapture?.(e.pointerId);
@@ -262,11 +388,19 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
         default:
           st.tapHit = hit;
       }
+      setPreview(null);
     };
 
     const onMove = (e: PointerEvent) => {
       const prev = pointers.get(e.pointerId);
-      if (!prev) return;
+      if (!prev) {
+        // Mouse hover: ghost follows the cursor so the angle is visible before clicking.
+        if (e.pointerType === 'mouse' && pointers.size === 0) {
+          hoverXY = { x: e.clientX, y: e.clientY };
+          if (!hoverRaf) hoverRaf = requestAnimationFrame(onHover);
+        }
+        return;
+      }
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       maxMove = Math.max(maxMove, Math.hypot(e.clientX - startXY.x, e.clientY - startXY.y));
       if (mode === 'two' && pointers.size >= 2) {
@@ -290,7 +424,7 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
         const h = pick(e.clientX, e.clientY);
         if (h && st.lastCut) {
           const d = Math.hypot(h.p[0] - st.lastCut[0], h.p[1] - st.lastCut[1], h.p[2] - st.lastCut[2]);
-          if (d >= p.toolOptions.scissors.size * 0.9) {
+          if (d >= p.toolOptions.scissors.size * 0.9 * ctxHullFactor(c)) {
             emit(buildAtPoint(c, 'scissors', p.toolOptions, h, 0));
             st.lastCut = h.p;
           }
@@ -305,7 +439,7 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
         const h = pick(e.clientX, e.clientY);
         if (h) {
           st.end = h;
-          setPreview(tempOp(buildTape(c, p.toolOptions.tape, st.start, h, screenUpRot(st.start.n))));
+          setPreview(tempOp(buildTape({ ...c, nextId: previewNextId }, p.toolOptions.tape, st.start, h, screenUpRot(st.start.n))));
         }
       }
     };
@@ -323,8 +457,11 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
         if (c) {
           if (p.tool === 'pen' && st.points) emit(buildPenStroke(c, p.toolOptions.pen, st.points));
           else if (p.tool === 'tape' && st.start) emit(buildTape(c, p.toolOptions.tape, st.start, st.end ?? null, screenUpRot(st.start.n)));
-          else if (st.tapHit && maxMove <= TAP_SLOP_PX && p.tool !== 'scissors' && p.tool !== 'tape')
+          else if (st.tapHit && maxMove <= TAP_SLOP_PX && p.tool !== 'scissors' && p.tool !== 'tape') {
             emit(buildAtPoint(c, p.tool, p.toolOptions, st.tapHit, screenUpRot(st.tapHit.n)));
+            lastTap.current = { giftId: c.giftId, hit: st.tapHit };
+          }
+          if (p.tool === 'tape' && st.start && !st.end) lastTap.current = { giftId: c.giftId, hit: st.start };
         }
       }
       cancelTool();
@@ -336,6 +473,12 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
       zoomBy(Math.exp(e.deltaY * 0.0012));
     };
     const onContext = (e: Event) => e.preventDefault();
+    const onLeave = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && pointers.size === 0) {
+        hoverXY = null;
+        setPreview(null);
+      }
+    };
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && propsRef.current.interactive) {
         e.preventDefault();
@@ -349,6 +492,7 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
     el.addEventListener('pointercancel', onUp);
     el.addEventListener('wheel', onWheel, { passive: false });
     el.addEventListener('contextmenu', onContext);
+    el.addEventListener('pointerleave', onLeave);
     window.addEventListener('keydown', onKey);
     el.style.touchAction = 'none';
     return () => {
@@ -358,7 +502,10 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
       el.removeEventListener('pointercancel', onUp);
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('contextmenu', onContext);
+      el.removeEventListener('pointerleave', onLeave);
       window.removeEventListener('keydown', onKey);
+      if (hoverRaf) cancelAnimationFrame(hoverRaf);
+      api.current = null;
     };
   }, [gl, camera, nextId, emit]);
 
@@ -370,11 +517,44 @@ function WorkbenchScene(props: WorkbenchCanvasProps & { rotateMode: boolean }) {
       <group ref={pivot} position={[0, PIVOT_Y, 0]}>
         {current && <primitive object={current.group} />}
       </group>
+      {current && props.interactive && props.tool === 'paper' && props.toolOptions.paper.mode === 'box' && (
+        <BoxGhost
+          renderer={current}
+          shape={props.toolOptions.paper.boxShape}
+          size={props.toolOptions.paper.boxSize}
+          key={current.objectType}
+          color={MATERIAL_COLORS[props.toolOptions.paper.color] ?? MATERIAL_COLORS[0]}
+        />
+      )}
       <group ref={leavePivot} position={[0, PIVOT_Y, 0]}>
         {leavingR && <primitive object={leavingR.group} />}
       </group>
     </>
   );
+}
+
+/** Translucent outline of the box that a tap would place (shape/size choice preview). */
+function BoxGhost({ renderer, shape, size, color }: { renderer: GiftRenderer; shape: BoxShape; size: number; color: string }) {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    const solid = renderer.solidOf({ shape, size });
+    const edges = boxGhostEdges(solid);
+    const lineMat = new THREE.LineBasicMaterial({ color: UI_COLORS.charcoal, transparent: true, opacity: 0.55, depthWrite: false });
+    const fillMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+    const lines = new THREE.LineSegments(edges, lineMat);
+    const fill = new THREE.Mesh(hullProxyGeometry(solid), fillMat);
+    lines.renderOrder = fill.renderOrder = 900;
+    renderer.group.add(lines, fill);
+    invalidate();
+    return () => {
+      renderer.group.remove(lines, fill);
+      edges.dispose();
+      lineMat.dispose();
+      fillMat.dispose(); // the fill geometry is the shared cached hull proxy (not disposed)
+      invalidate();
+    };
+  }, [renderer, shape, size, color, invalidate]);
+  return null;
 }
 
 /** Station table in team color, belt across it, opaque partitions, cream wall + tiles. */

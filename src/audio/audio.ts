@@ -1,6 +1,6 @@
 // Web Audio synthesized BGM + SFX. No external audio files (license-safe).
 // AudioContext is created/resumed on the first user gesture (autoplay policies).
-import type { Prefs } from '@shared/constants';
+import type { BoxFit, Prefs } from '@shared/constants';
 
 export type Sfx =
   | 'click'
@@ -16,7 +16,15 @@ export type Sfx =
   | 'reverse'
   | 'win'
   | 'error'
-  | 'join';
+  | 'join'
+  | 'boxSnug'
+  | 'boxLoose'
+  | 'boxOpen'
+  | 'boxTorn';
+
+/** Box fit feedback: SFX + vibration pattern per authority-decided fit. */
+export const BOX_FIT_SFX: Record<BoxFit, Sfx> = { snug: 'boxSnug', loose: 'boxLoose', open: 'boxOpen', torn: 'boxTorn' };
+export const BOX_FIT_VIBRATION: Record<BoxFit, number | number[] | null> = { snug: 15, loose: null, open: [20, 40, 20], torn: [60, 40, 90] };
 
 export type BgmMood = 'menu' | 'work' | 'result' | 'off';
 
@@ -225,6 +233,27 @@ class AudioEngine {
       case 'join':
         this.tone(660, t, 0.08, 'sine', 0.35, d);
         this.tone(880, t + 0.08, 0.1, 'sine', 0.35, d);
+        break;
+      case 'boxSnug': // short knock + happy "딱!" chime
+        this.noise(t, 0.03, 0.5, 1800, d);
+        this.tone(784, t + 0.03, 0.08, 'square', 0.22, d);
+        this.tone(1175, t + 0.1, 0.1, 'triangle', 0.32, d);
+        this.tone(1568, t + 0.18, 0.18, 'triangle', 0.28, d);
+        break;
+      case 'boxLoose': // soft hollow thud with a little wobble
+        this.tone(180, t, 0.22, 'sine', 0.5, d, 110);
+        this.noise(t, 0.12, 0.25, 400, d);
+        this.tone(330, t + 0.18, 0.12, 'triangle', 0.18, d, 300);
+        break;
+      case 'boxOpen': // lid creak: slow rising saw + bump down
+        this.tone(220, t, 0.35, 'sawtooth', 0.12, d, 340);
+        this.noise(t + 0.05, 0.3, 0.12, 1200, d);
+        this.tone(300, t + 0.38, 0.14, 'sine', 0.35, d, 200);
+        break;
+      case 'boxTorn': // paper rip: two bright noise bursts + falling tone
+        this.noise(t, 0.12, 0.7, 2800, d);
+        this.noise(t + 0.1, 0.18, 0.6, 5200, d);
+        this.tone(500, t + 0.05, 0.25, 'sawtooth', 0.15, d, 160);
         break;
     }
   }

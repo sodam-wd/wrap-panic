@@ -100,7 +100,9 @@ function dice(): Part[] {
   const s = 0.7;
   const parts: Part[] = [P(rbox(1.4, 1.4, 1.4, 0.16), C.cream)];
   const pip = (pos: THREE.Vector3, n: THREE.Vector3) => {
+    // Sunk so the top sits only 0.002 above the face (below the wrap shell offset): no poke-through.
     const g = cyl(0.11, 0.11, 0.03, 10);
+    g.translate(0, -0.013, 0);
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
     g.applyQuaternion(q);
     g.translate(pos.x, pos.y, pos.z);
@@ -130,30 +132,48 @@ function bottle(): Part[] {
   return [P(body, C.sky), P(at(cyl(0.24, 0.24, 0.28, 18), 0, 1.98, 0), C.teal)];
 }
 function watermelon(): Part[] {
-  const parts: Part[] = [P(sph(1, 20, 14), C.green)];
+  // One flush sphere split into longitude bands (1 dark + 3 light per period, 8 periods).
+  // Stripes must not protrude above the base surface, otherwise they poke through full wrap shells.
+  const parts: Part[] = [];
+  const seg = (Math.PI * 2) / 32;
   for (let i = 0; i < 8; i++) {
-    const g = new THREE.SphereGeometry(1.012, 3, 14, (i / 8) * Math.PI * 2, 0.22);
-    parts.push(P(g, C.darkGreen));
+    const start = i * 4 * seg;
+    parts.push(P(new THREE.SphereGeometry(1, 1, 14, start, seg), C.darkGreen));
+    parts.push(P(new THREE.SphereGeometry(1, 3, 14, start + seg, seg * 3), C.green));
   }
   return parts;
 }
 function soccerball(): Part[] {
-  const parts: Part[] = [P(new THREE.IcosahedronGeometry(1, 2), C.cream)];
+  // Flush icosphere split by color: the 5 triangles around each of the 12 original icosahedron vertices form
+  // the dark pentagons. Nothing protrudes above the base surface (would poke through full wrap shells).
+  const ico = new THREE.IcosahedronGeometry(1, 2);
+  const pos = ico.attributes.position;
   const phi = (1 + Math.sqrt(5)) / 2;
-  const verts: [number, number, number][] = [
+  const dirs = [
     [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
     [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
     [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1],
-  ];
-  for (const v of verts) {
-    const n = new THREE.Vector3(...v).normalize();
-    const g = cyl(0.3, 0.3, 0.06, 5);
-    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n));
-    const p = n.multiplyScalar(0.985);
-    g.translate(p.x, p.y, p.z);
-    parts.push(P(g, C.charcoal));
+  ].map(([x, y, z]) => new THREE.Vector3(x, y, z).normalize());
+  const dark: number[] = [];
+  const light: number[] = [];
+  const v = new THREE.Vector3();
+  for (let t = 0; t < pos.count / 3; t++) {
+    let isDark = false;
+    for (let k = 0; k < 3 && !isDark; k++) {
+      v.fromBufferAttribute(pos, t * 3 + k).normalize();
+      isDark = dirs.some((d) => d.dot(v) > 0.999);
+    }
+    const tri: number[] = [];
+    for (let k = 0; k < 3; k++) tri.push(pos.getX(t * 3 + k), pos.getY(t * 3 + k), pos.getZ(t * 3 + k));
+    (isDark ? dark : light).push(...tri);
   }
-  return parts;
+  const mk = (a: number[]) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(a.slice(), 3)); // unit sphere: normal = position
+    return g;
+  };
+  return [P(mk(light), C.cream), P(mk(dark), C.charcoal)];
 }
 function teddybear(): Part[] {
   const bear = '#D9B48F';

@@ -12,6 +12,11 @@
 // Exclusions: removed ops, fully/almost hidden ops (visible < MIN_VALID_CELLS), tiny ops
 // (cells < MIN_VALID_CELLS), duplicates (same tool with Jaccard >= DUPLICATE_OVERLAP against an
 // earlier counted op of that tool). Scissors are valid when they actually cut >= MIN_VALID_CELLS cells.
+//
+// Boxes: a covering material and a paper layer (look `box:color|pattern`).
+// Coverage comes from its cells (closed = all, open = top uncovered, torn = partial). Material amount A counts
+// box cells x BOX_MATERIAL_FACTOR[fit] so oversized (loose) boxes waste material (알뜰/미니멀). Tool = paper.
+import type { BoxFit } from './constants';
 import type { AutoCriterionId } from './objects';
 import { DUPLICATE_OVERLAP, MIN_VALID_CELLS, SURFACE_SAMPLES } from './surface';
 import type { Gift, Operation, Score } from './types';
@@ -20,6 +25,8 @@ import type { Gift, Operation, Score } from './types';
 export const LAYER_AREA_FRACTION = 0.25;
 /** Fixed contribution per counted operation (so small decorations like stickers/pen still count). */
 export const OP_BASE_CONTRIBUTION = 8;
+/** Material amount multiplier per box fit: loose boxes use more cardboard than they cover. */
+export const BOX_MATERIAL_FACTOR: Record<BoxFit, number> = { snug: 1, loose: 1.6, open: 1.2, torn: 1.3 };
 
 export interface GiftMetrics {
   /** C: fraction of surface covered by surviving occluding material (after scissors). */
@@ -137,7 +144,7 @@ export function analyzeGift(gift: Gift): GiftMetrics {
     const looks = new Set<string>();
     for (const i of st) {
       const op = ops[i];
-      if (op.tool === 'paper') looks.add(`${op.color ?? -1}|${op.pattern ?? ''}`);
+      if (op.tool === 'paper') looks.add(`${op.variant === 'box' ? 'box:' : ''}${op.color ?? -1}|${op.pattern ?? ''}`);
     }
     layerDepth[c] = looks.size;
   }
@@ -184,7 +191,9 @@ export function analyzeGift(gift: Gift): GiftMetrics {
 
   let area = 0;
   ops.forEach((op, i) => {
-    if (isCovering(op) && cells[i].length >= MIN_VALID_CELLS) area += cells[i].length;
+    if (!isCovering(op) || cells[i].length < MIN_VALID_CELLS) return;
+    const fit = op.tool === 'paper' && op.variant === 'box' ? op.geometry?.box?.fit : undefined;
+    area += cells[i].length * (fit && fit in BOX_MATERIAL_FACTOR ? BOX_MATERIAL_FACTOR[fit] : 1);
   });
 
   const minLayerCells = Math.ceil(SURFACE_SAMPLES * LAYER_AREA_FRACTION);

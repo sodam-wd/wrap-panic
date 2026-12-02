@@ -232,7 +232,7 @@ function GiftThumb({ gift }: { gift: Gift }) {
     thumbQueue = thumbQueue
       .then(async () => {
         if (!alive) return;
-        const c = await renderGiftToCanvas(gift, { width: 192, height: 192 });
+        const c = await renderGiftToCanvas(gift, { width: 192, height: 192, scaleMode: 'fit' });
         const url = c.toDataURL('image/png');
         thumbCache.set(key, url);
         if (alive) setSrc(url);
@@ -366,7 +366,7 @@ function SharePanel({ view, selected, setSelected }: { view: ClientView; selecte
     setMsg(null);
     if (!input) return;
     setBusy(true);
-    composeShareImage(input, (g, w, h) => renderGiftToCanvas(g, { width: w, height: h }))
+    composeShareImage(input, (g, w, h) => renderGiftToCanvas(g, { width: w, height: h, scaleMode: 'fit' }))
       .then(canvasToBlob)
       .then((b) => {
         if (cancelled) return;

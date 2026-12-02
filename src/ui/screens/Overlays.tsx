@@ -1,7 +1,9 @@
 // Notices: toast, reconnect/network error, room closed, disconnect pause, portrait-in-play, WebGL, time-up.
 import { useEffect, useState } from 'react';
+import { BOX_FIT_LABELS } from '@shared/constants';
 import { assetUrl } from '../../assets';
-import { audio } from '../../audio/audio';
+import { audio, BOX_FIT_SFX, BOX_FIT_VIBRATION } from '../../audio/audio';
+import type { BoxFitEvent } from '../../net/boxFit';
 import { useNet } from '../../net/store';
 import { Dialog, AssetImg } from '../components';
 import { useRemaining } from '../hooks';
@@ -23,6 +25,30 @@ export function NoticeToast() {
       <button type="button" className="btn sm ghost" onClick={clear} aria-label="알림 닫기">
         닫기
       </button>
+    </div>
+  );
+}
+
+const FIT_MARK = { snug: '✓', loose: '○', open: '△', torn: '✕' } as const;
+
+/** Short toast for an authority-decided box fit + SFX + vibration (torn/open/snug), visible 2.6s. Text label, not color-only. */
+export function BoxFitToast({ event, onDone }: { event: BoxFitEvent | null; onDone: () => void }) {
+  useEffect(() => {
+    if (!event) return;
+    audio.play(BOX_FIT_SFX[event.fit]);
+    const vib = BOX_FIT_VIBRATION[event.fit];
+    if (vib) audio.vibrate(vib);
+    const id = setTimeout(onDone, 2600);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [event]);
+  if (!event) return null;
+  return (
+    <div key={event.at} className={`fit-toast fit-${event.fit}`} role="status" aria-live="polite">
+      <span aria-hidden="true" className="fit-mark">
+        {FIT_MARK[event.fit]}
+      </span>
+      상자: {BOX_FIT_LABELS[event.fit]}
     </div>
   );
 }

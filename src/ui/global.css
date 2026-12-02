@@ -1171,3 +1171,63 @@ input[type='range'] {
   touch-action: pan-y;
   overscroll-behavior: contain;
 }
+
+/* ───────── Box fit toast ───────── */
+.fit-toast {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: rgba(255, 253, 248, 0.96);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--success);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-l);
+  font-family: var(--font-ko);
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: fit-pop 0.28s ease-out;
+}
+.fit-toast .fit-mark {
+  font-size: 1.1rem;
+  line-height: 1;
+}
+.fit-toast.fit-loose {
+  border-left-color: var(--warning);
+}
+.fit-toast.fit-open {
+  border-left-color: var(--peach, #f2ae89);
+}
+.fit-toast.fit-torn {
+  border-left-color: var(--danger);
+}
+@keyframes fit-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fit-toast {
+    animation: none;
+  }
+}
+
+/* Rotation control */
+.rot-value {
+  min-width: 48px;
+  text-align: center;
+  font-family: var(--font-num, inherit);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}

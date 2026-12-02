@@ -1,7 +1,8 @@
 // Gift preview (judge / gallery): rotatable, zoomable, optional auto-rotate, snapshot slicing.
 import { OrbitControls } from '@react-three/drei';
-import { Canvas } from '@react-three/fiber';
-import { useEffect, useState } from 'react';
+import { Canvas, useFrame } from '@react-three/fiber';
+import { useEffect, useRef, useState } from 'react';
+import type * as THREE from 'three';
 import { objectName, type ObjectType } from '../../shared/objects';
 import type { Gift } from '../../shared/types';
 import { Lights, useGiftRenderer } from './common';
@@ -34,11 +35,17 @@ export function GiftPreviewCanvas(props: GiftPreviewCanvasProps) {
 
 function PreviewScene({ gift, opCount, removedIds, autoRotate }: GiftPreviewCanvasProps) {
   const r = useGiftRenderer(gift, { opCount, removedIds });
+  const fit = useRef<THREE.Group>(null);
+  useFrame(() => {
+    // World size (OBJECT_SCALE): a fixed frame of radius 1 (fridge) so gifts keep their real-size order;
+    // anything bigger (large boxes) is scaled down to stay in view.
+    if (fit.current && r) fit.current.scale.setScalar(1 / Math.max(1, r.radius));
+  });
   return (
     <>
       <Lights />
-      {r && <primitive object={r.group} />}
-      <OrbitControls makeDefault enablePan={false} minDistance={2.2} maxDistance={8} autoRotate={!!autoRotate} autoRotateSpeed={1.6} enableDamping />
+      <group ref={fit}>{r && <primitive object={r.group} />}</group>
+      <OrbitControls makeDefault enablePan={false} minDistance={0.5} maxDistance={8} autoRotate={!!autoRotate} autoRotateSpeed={1.6} enableDamping />
     </>
   );
 }

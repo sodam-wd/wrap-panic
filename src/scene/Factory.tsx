@@ -19,7 +19,8 @@ export interface FactoryCanvasProps {
 const SPACING = 2.6;
 const LINE_GAP = 4.2;
 const BELT_Y = 0.85;
-const GIFT_SCALE = 0.5;
+/** World scale of gifts on the belt (objects already carry OBJECT_SCALE: fridge radius 1 → 0.85). */
+const GIFT_SCALE = 0.85;
 const STATION_NUMBER_COLOR = '#7B5FB8';
 
 interface Layout {
@@ -207,6 +208,12 @@ function StationGift({ gift, shadows }: { gift: Gift; shadows: boolean }) {
     const e = 1 - Math.pow(1 - appear.current, 3);
     ref.current.position.x = (1 - e) * -1.2;
     ref.current.rotation.y += dt * 0.25;
+    if (r) {
+      // Boxed gifts can be larger than the object (radius > 1): shrink them to keep stations readable.
+      const fit = GIFT_SCALE * Math.min(1, 1.25 / r.radius);
+      ref.current.scale.setScalar(fit);
+      ref.current.position.y = BELT_Y + fit * -r.minY + 0.02;
+    }
   });
   if (!r) return null;
   return (

@@ -1,6 +1,6 @@
 // Core data model.
 // Server (Cloudflare Durable Object) and the browser-local engine use the same shapes.
-import type { PatternId, ToolId } from './constants';
+import type { BoxFit, BoxShape, PatternId, ToolId } from './constants';
 import type { AutoCriterionId, JudgeCriterionId, ObjectType } from './objects';
 
 export type Vec3 = [number, number, number];
@@ -53,7 +53,7 @@ export interface SurfaceAnchor {
  * validated and stamped (author, station, seq, t) by the authority (server DO or local engine).
  *
  * variant per tool:
- *  paper: 'full' | 'patch'   tape: TapeType   ribbon: RibbonType   sticker: StickerId
+ *  paper: 'full' | 'patch' | 'box'   tape: TapeType   ribbon: RibbonType   sticker: StickerId
  *  pen: 'draw' | 'text'      scissors: 'cut'
  */
 export interface Operation {
@@ -76,6 +76,11 @@ export interface Operation {
     text?: string;
     /** Pen width index into PEN_WIDTHS. */
     width?: number;
+    /**
+     * Paper 'box' only. shape/size from the client; fit is (re)computed by the authority with
+     * shared/boxes.ts boxFitFor() from the gift's earlier live boxes — the client value is a prediction.
+     */
+    box?: { shape: BoxShape; size: number; fit: BoxFit };
   };
   removed: boolean; // undone by its author
   seq: number; // authority-assigned layer order within the gift

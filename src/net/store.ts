@@ -5,6 +5,7 @@ import type { ClientMsg, ClientView, CreateRoomResponse, ErrorCode, RoomInfoResp
 import type { Gift, Mode, Operation, OperationDraft, Settings } from '@shared/types';
 import { normalizeNickname, roomsUrl, serverBase } from './config';
 import { LocalTransport } from './LocalTransport';
+import { type BoxFitEvent, isBoxDraft, takeStampedBoxFits } from './boxFit';
 import { dropProvisional, markRemoved, mergeOps, provisionalOps } from './merge';
 import { clearSession, loadActiveRoom, loadPrefs, savePrefs } from './prefs';
 import { WsTransport } from './WsTransport';
@@ -31,6 +32,8 @@ export interface NetState {
   prefs: Prefs;
   /** Settings the host chose on the create form; applied once after welcome. */
   pendingSettings: Partial<Settings> | null;
+  /** Latest authority-decided fit of one of my box ops; UI shows a toast + SFX. */
+  boxFit: BoxFitEvent | null;
 
   startLocal(mode: 'single' | 'free', nickname?: string): void;
   createRoom(nickname: string, settings: Partial<Settings>): Promise<boolean>;
@@ -44,6 +47,7 @@ export interface NetState {
   retry(): void;
   clearNotice(): void;
   setPrefs(p: Partial<Prefs>): void;
+  clearBoxFit(): void;
 }
 
 let provisionalCounter = 0;
@@ -60,6 +64,8 @@ export function withBulk(v: ClientView, b: typeof bulk): ClientView {
   return out;
 }
 let unsubs: (() => void)[] = [];
+/** Ids of my box drafts sent but not yet stamped by the authority. */
+const pendingBoxIds = new Set<string>();
 
 function now() {
   return Date.now();
@@ -91,9 +97,15 @@ export const useNet = create<NetState>((set, get) => {
     unsubs = [];
     get().transport?.close();
     bulk = { judging: {}, gallery: {} };
-    set({ transport: t, kind, roomCode: code, status: 'connecting', view: null, playerId: null, closedReason: null, notice: null });
+    pendingBoxIds.clear();
+    set({ transport: t, kind, roomCode: code, status: 'connecting', view: null, playerId: null, closedReason: null, notice: null, boxFit: null });
     unsubs.push(t.onStatus((s) => set({ status: s })));
     unsubs.push(t.onMessage(onMsg));
+  }
+
+  function noteBoxFits(ops: readonly Operation[] | undefined) {
+    const ev = takeStampedBoxFits(pendingBoxIds, ops, now());
+    if (ev.length) set({ boxFit: ev[ev.length - 1] });
   }
 
   function onMsg(msg: ServerMsg) {
@@ -111,6 +123,7 @@ export const useNet = create<NetState>((set, get) => {
         const v = msg.view;
         if (v.phase === 'lobby') bulk = { judging: {}, gallery: {} };
         set({ view: withBulk(v, bulk), clockOffset: v.serverNow - now(), playerId: v.me.id });
+        noteBoxFits(v.myGift?.operations);
         break;
       }
       case 'gifts': {
@@ -123,12 +136,14 @@ export const useNet = create<NetState>((set, get) => {
         const v = get().view;
         if (!v) return;
         set({ view: patchGift(v, msg.giftId, (g) => mergeOps(g, msg.ops)) });
+        noteBoxFits(msg.ops);
         break;
       }
       case 'error': {
         const v = get().view;
-        if (v && (msg.code === 'invalid' || msg.code === 'forbidden' || msg.code === 'bad_phase') && v.myGift) {
+        if (v && (msg.code === 'invalid' || msg.code === 'forbidden' || msg.code === 'bad_phase' || msg.code === 'bad_message') && v.myGift) {
           set({ view: patchGift(v, v.myGift.id, dropProvisional) });
+          pendingBoxIds.clear(); // rejected drafts are never stamped
         }
         set({ notice: { code: msg.code, message: msg.message, at: now() } });
         break;
@@ -151,6 +166,7 @@ export const useNet = create<NetState>((set, get) => {
     closedReason: null,
     prefs: loadPrefs(),
     pendingSettings: null,
+    boxFit: null,
 
     startLocal(mode, nickname = '나') {
       const t = new LocalTransport(mode);
@@ -220,6 +236,7 @@ export const useNet = create<NetState>((set, get) => {
       const station = view.me.station ?? 0;
       const prov: Operation[] = provisionalOps(drafts, playerId, station, provisionalCounter);
       provisionalCounter += drafts.length;
+      for (const d of drafts) if (isBoxDraft(d)) pendingBoxIds.add(d.id);
       set({ view: patchGift(view, giftId, (g) => mergeOps(g, prov)) });
       transport.send({ t: 'action', giftId, ops: drafts });
     },
@@ -241,7 +258,8 @@ export const useNet = create<NetState>((set, get) => {
         t.send({ t: 'leave' });
         t.close();
       }
-      set({ transport: null, kind: null, status: 'idle', view: null, playerId: null, roomCode: null, closedReason: null, pendingSettings: null });
+      pendingBoxIds.clear();
+      set({ transport: null, kind: null, status: 'idle', view: null, playerId: null, roomCode: null, closedReason: null, pendingSettings: null, boxFit: null });
     },
 
     resumeRoom() {
@@ -261,6 +279,10 @@ export const useNet = create<NetState>((set, get) => {
 
     clearNotice() {
       set({ notice: null });
+    },
+
+    clearBoxFit() {
+      set({ boxFit: null });
     },
 
     setPrefs(p) {

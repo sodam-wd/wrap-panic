@@ -200,7 +200,9 @@ export class WsTransport implements Transport {
 
   private raw(msg: ClientMsg) {
     const s = JSON.stringify(msg);
-    if (s.length > LIMITS.maxMessageBytes) return; // authority would reject anyway
+    // Oversized non-action messages are dropped. An oversized action (one op that is too big on its own) is sent
+    // anyway so the authority answers with an error and the store drops the optimistic op.
+    if (s.length > LIMITS.maxMessageBytes && msg.t !== 'action') return;
     if (this.ws && this.ws.readyState === WebSocket.OPEN && this.joined) this.ws.send(s);
     else if (msg.t !== 'action' && msg.t !== 'orientation') this.queue.push(s);
     else if (msg.t === 'orientation') {

@@ -40,6 +40,7 @@ uniform sampler2D uMap;
 uniform bool uHasMap;
 uniform vec3 uColor;
 uniform float uOpacity;
+uniform float uGhost;
 uniform vec3 uP;
 uniform vec3 uNa;
 uniform vec3 uT;
@@ -78,7 +79,10 @@ void main() {
     vec3 w = pow(abs(vN), vec3(4.0));
     w /= max(w.x + w.y + w.z, 1e-4);
     vec3 c = vec3(1.0);
-    if (uHasMap) {
+    if (uHasMap && uShape == 1) {
+      // Patch: pattern in the patch frame so the user rotation turns it.
+      c = texture2D(uMap, vec2(dot(d, uT), dot(d, uB)) * uTexScale).rgb;
+    } else if (uHasMap) {
       c = texture2D(uMap, vPos.yz * uTexScale).rgb * w.x
         + texture2D(uMap, vPos.xz * uTexScale).rgb * w.y
         + texture2D(uMap, vPos.xy * uTexScale).rgb * w.z;
@@ -105,7 +109,7 @@ void main() {
   if (!gl_FrontFacing) n = -n;
   vec3 hemi = mix(uGround, uSky, n.y * 0.5 + 0.5);
   vec3 light = (hemi + uDirColor * max(dot(n, uLightDir), 0.0)) * 0.3183099;
-  gl_FragColor = vec4(base.rgb * light, base.a);
+  gl_FragColor = vec4(base.rgb * light, base.a * uGhost);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
@@ -131,6 +135,8 @@ function createWrapUniforms() {
     uHasMap: { value: false },
     uColor: { value: new THREE.Color(1, 1, 1) },
     uOpacity: { value: 1 },
+    /** Alpha multiplier for the placement ghost (1 = normal). */
+    uGhost: { value: 1 },
     uOffset: { value: 0.01 },
     uP: { value: new THREE.Vector3() },
     uNa: { value: new THREE.Vector3(0, 0, 1) },

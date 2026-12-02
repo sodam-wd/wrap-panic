@@ -40,6 +40,34 @@ export type TapeType = (typeof TAPE_TYPES)[number];
 export const RIBBON_TYPES = ['band', 'butterfly', 'flower', 'curling'] as const;
 export type RibbonType = (typeof RIBBON_TYPES)[number];
 
+/**
+ * Paper tool 'box' option. A box is placed around the object (or around earlier boxes).
+ * Sizes are 5 absolute levels; which level fits depends on the object/shape (see shared/boxes.ts).
+ */
+export const BOX_SHAPES = ['cube', 'cylinder', 'cone', 'triPrism', 'hexPrism', 'pyramid'] as const;
+export type BoxShape = (typeof BOX_SHAPES)[number];
+export const BOX_SHAPE_LABELS: Record<BoxShape, string> = {
+  cube: '육면체',
+  cylinder: '원기둥',
+  cone: '원뿔',
+  triPrism: '삼각기둥',
+  hexPrism: '육각기둥',
+  pyramid: '사각뿔',
+};
+export const BOX_SIZES = [1, 2, 3, 4, 5] as const;
+/** Fit result, decided by the authority: snug(딱 맞음) / loose(헐렁) / open(안 닫힘) / torn(찢어짐). */
+export const BOX_FITS = ['snug', 'loose', 'open', 'torn'] as const;
+export type BoxFit = (typeof BOX_FITS)[number];
+export const BOX_FIT_LABELS: Record<BoxFit, string> = {
+  snug: '딱 맞아요!',
+  loose: '조금 헐렁해요',
+  open: '뚜껑이 안 닫혀요',
+  torn: '작아서 찢어졌어요!',
+};
+
+/** Decoration rotation: UI step in degrees; applied as an offset to transform.rot. */
+export const ROTATE_STEP_DEG = 15;
+
 /** Pen widths (4 thickness levels) in normalized object units * 1000. */
 export const PEN_WIDTHS = [6, 12, 22, 36] as const;
 

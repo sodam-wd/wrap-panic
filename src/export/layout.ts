@@ -30,7 +30,8 @@ export function computeShareLayout(kind: ShareKind, ratio: ShareRatio): ShareLay
   const frame = { x: margin, y: margin, w: width - margin * 2, h: height - margin * 2 };
   const pad = story ? 48 : 36;
   const inner = { x: frame.x + pad, y: frame.y + pad, w: frame.w - pad * 2, h: frame.h - pad * 2 };
-  const headerH = story ? 300 : 170;
+  // story: logo (62%) + title block ends at ~H.y + 350 (serial line at scale 1.25), keep it inside the header
+  const headerH = story ? 372 : 170;
   const footerH = story ? 170 : 110;
   const gap = story ? 32 : 20;
   const header = { x: inner.x, y: inner.y, w: inner.w, h: headerH };

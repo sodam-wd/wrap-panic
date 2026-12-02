@@ -12,7 +12,7 @@ import { requestLandscape, useIsLandscape, usePrevious, useRemaining, webglSuppo
 import { formatClock, teamLabel } from '../labels';
 import { FactoryCanvas, useGraphicsLevel, WorkbenchCanvas } from '../scene';
 import { PrefsPanel } from './Prefs';
-import { WebglNotice } from './Overlays';
+import { BoxFitToast, WebglNotice } from './Overlays';
 import { Toolbar } from './Toolbar';
 
 export function RotateGate() {
@@ -153,6 +153,8 @@ export function Workbench() {
   const sendOps = useNet((s) => s.sendOps);
   const undo = useNet((s) => s.undo);
   const send = useNet((s) => s.send);
+  const boxFit = useNet((s) => s.boxFit);
+  const clearBoxFit = useNet((s) => s.clearBoxFit);
   const graphics = useGraphicsLevel();
   const [tool, setTool] = useState<ToolId>('paper');
   const [options, setOptions] = useState<ToolOptions>(DEFAULT_TOOL_OPTIONS);
@@ -199,6 +201,7 @@ export function Workbench() {
           />
         )}
         {!gl && <WebglNotice />}
+        <BoxFitToast event={boxFit} onDone={clearBoxFit} />
         {view.phase === 'transfer' && (
           <div className="float-msg" role="status">
             컨베이어 이동 중…

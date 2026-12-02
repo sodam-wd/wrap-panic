@@ -37,13 +37,13 @@ function lightRig(scene: THREE.Scene) {
   scene.add(d);
 }
 
-function fitCamera(width: number, height: number, fill = 0.82): THREE.PerspectiveCamera {
+function fitCamera(width: number, height: number, fill = 0.82, radius = 1): THREE.PerspectiveCamera {
   const fov = 30;
   const cam = new THREE.PerspectiveCamera(fov, width / height, 0.1, 50);
   const halfV = THREE.MathUtils.degToRad(fov / 2);
   const halfH = Math.atan(Math.tan(halfV) * cam.aspect);
   const half = Math.min(halfV, halfH);
-  const dist = 1 / Math.sin(half) / fill;
+  const dist = radius / Math.sin(half) / fill;
   const dir = new THREE.Vector3(0.55, 0.45, 1).normalize();
   cam.position.copy(dir.multiplyScalar(dist));
   cam.lookAt(0, 0, 0);
@@ -56,13 +56,22 @@ export interface RenderGiftOptions {
   opCount?: number;
   removedIds?: string[];
   background?: string | null;
+  /**
+   * 'world' (default): real-size order (OBJECT_SCALE) — the camera frames a fixed world radius of 1 (fridge),
+   * so smaller gifts render smaller. 'fit': the gift fills the image regardless of its real size.
+   */
+  scaleMode?: 'world' | 'fit';
 }
+
+/** World radius framed by 'world' renders (the largest object, fridge = 1). */
+export const WORLD_FRAME_RADIUS = 1;
 
 async function renderToCanvas(
   build: (scene: THREE.Scene) => Promise<GiftRenderer>,
   width: number,
   height: number,
   background: string | null,
+  frameRadius: (gr: GiftRenderer) => number = (gr) => gr.radius,
 ): Promise<HTMLCanvasElement> {
   const w = Math.max(1, Math.min(4096, Math.round(width)));
   const h = Math.max(1, Math.min(4096, Math.round(height)));
@@ -73,7 +82,7 @@ async function renderToCanvas(
   gl.setSize(w, h, false);
   if (background) gl.setClearColor(background, 1);
   else gl.setClearColor(0x000000, 0);
-  gl.render(scene, fitCamera(w, h));
+  gl.render(scene, fitCamera(w, h, 0.82, frameRadius(gr)));
   const out = document.createElement('canvas');
   out.width = w;
   out.height = h;
@@ -97,6 +106,7 @@ export function renderGiftToCanvas(gift: Gift, opts: RenderGiftOptions): Promise
       opts.width,
       opts.height,
       opts.background ?? null,
+      (gr) => (opts.scaleMode === 'fit' ? gr.radius : Math.max(WORLD_FRAME_RADIUS, gr.radius)),
     ),
   );
 }

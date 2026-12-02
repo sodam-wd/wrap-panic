@@ -1,8 +1,10 @@
 // Portrait help + practice (local 3D gift, nothing sent anywhere). Scoring criteria are intentionally NOT explained.
 import { useMemo, useState } from 'react';
-import { TOOLS, type ToolId } from '@shared/constants';
+import { BOX_SHAPE_LABELS, BOX_SHAPES, ROTATE_STEP_DEG, TOOLS, type ToolId } from '@shared/constants';
+import { boxFitFor } from '@shared/boxes';
 import { OBJECTS, type ObjectType } from '@shared/objects';
 import type { Gift, Operation, OperationDraft } from '@shared/types';
+import type { BoxFitEvent } from '../../net/boxFit';
 import { assetUrl } from '../../assets';
 import { audio } from '../../audio/audio';
 import { DEFAULT_TOOL_OPTIONS, type ToolOptions } from '../../game';
@@ -11,7 +13,7 @@ import { BackBar, PortraitScreen, AssetImg } from '../components';
 import { webglSupported } from '../hooks';
 import { useGraphicsLevel, WorkbenchCanvas } from '../scene';
 import { Toolbar, TOOL_HINT } from './Toolbar';
-import { WebglNotice } from './Overlays';
+import { BoxFitToast, WebglNotice } from './Overlays';
 
 const PRACTICE_ID = 'practice';
 
@@ -26,10 +28,15 @@ export function Practice() {
   const [tool, setTool] = useState<ToolId>('paper');
   const [options, setOptions] = useState<ToolOptions>(DEFAULT_TOOL_OPTIONS);
   const seq = useMemo(() => ({ n: 0 }), []);
+  const [boxFit, setBoxFit] = useState<BoxFitEvent | null>(null);
 
   function onDraft(d: OperationDraft) {
-    const stamped: Operation[] = [{ ...d, giftId: gift.id, author: PRACTICE_ID, station: 0, removed: false, seq: ++seq.n, t: Date.now() }];
-    audio.play(tool === 'scissors' ? 'cut' : 'apply');
+    // Practice has no authority: stamp the box fit locally with the same shared rule.
+    const box = d.tool === 'paper' && d.variant === 'box' && d.geometry.box ? d.geometry.box : null;
+    const geometry = box ? { ...d.geometry, box: { ...box, fit: boxFitFor(gift.objectType, box.shape, box.size, gift.operations) } } : d.geometry;
+    const stamped: Operation[] = [{ ...d, geometry, giftId: gift.id, author: PRACTICE_ID, station: 0, removed: false, seq: ++seq.n, t: Date.now() }];
+    if (box) setBoxFit({ opId: d.id, fit: geometry.box!.fit, at: Date.now() });
+    else audio.play(tool === 'scissors' ? 'cut' : 'apply');
     setGift((g) => ({ ...g, operations: [...g.operations, ...stamped] }));
   }
   const last = lastOwnOp(gift, PRACTICE_ID);
@@ -79,6 +86,7 @@ export function Practice() {
             onDraft={onDraft}
             onUndo={undoLast}
           />
+          <BoxFitToast event={boxFit} onDone={() => setBoxFit(null)} />
         </div>
         <Toolbar
           tool={tool}
@@ -107,6 +115,21 @@ export function HelpContent() {
           <li>마지막 물건까지 출고되면 결과와 갤러리를 볼 수 있어요.</li>
         </ol>
         <p className="muted small">재료는 무제한이고 원래 물건은 망가지지 않아요. 되돌리기는 내 작업만 취소해요.</p>
+      </section>
+      <section className="card col" aria-labelledby="h-box">
+        <h2 id="h-box">상자와 회전</h2>
+        <ul className="col" style={{ paddingLeft: 20, margin: 0, gap: 6 }}>
+          <li>
+            포장지 도구에서 방식을 <strong>상자</strong>로 바꾸면 물건을 상자에 담을 수 있어요. 모양 {BOX_SHAPES.length}종(
+            {BOX_SHAPES.map((s) => BOX_SHAPE_LABELS[s]).join('/')}) × 크기 5단계 중에서 골라요.
+          </li>
+          <li>물건마다, 모양마다 딱 맞는 크기가 달라요. 너무 크면 헐렁하고, 작으면 뚜껑이 안 닫히거나 찢어져요.</li>
+          <li>상자 색과 무늬는 고른 포장지 색/무늬를 따라가요. 상자 안에 상자를 또 넣을 수 있고, 상자 위에 포장지/테이프/리본/스티커/펜으로 꾸밀 수 있어요.</li>
+          <li>
+            부분 포장지, 테이프, 리본, 스티커, 펜 글자는 붙이기 전에 ⟲/⟳ 버튼으로 {ROTATE_STEP_DEG}°씩 돌릴 수 있어요. 리본은 가로/세로를 바로 고를 수 있어요. 이미 붙인
+            재료는 되돌리기 후 다시 붙여 주세요.
+          </li>
+        </ul>
       </section>
       <section className="card col" aria-labelledby="h-tools">
         <h2 id="h-tools">도구</h2>

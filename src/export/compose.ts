@@ -151,12 +151,13 @@ export async function composeShareImage(input: ShareInput, render: GiftRenderer)
 
   // Header: logo (as-is) + title
   const H = L.header;
-  const logoBox = input.ratio === 'story' ? { x: H.x + H.w * 0.15, y: H.y, w: H.w * 0.7, h: H.h * 0.62 } : { x: H.x, y: H.y, w: H.w * 0.42, h: H.h };
+  const STORY_LOGO_H = 186; // fixed so the title block below never grows into the gift area
+  const logoBox = input.ratio === 'story' ? { x: H.x + H.w * 0.15, y: H.y, w: H.w * 0.7, h: STORY_LOGO_H } : { x: H.x, y: H.y, w: H.w * 0.42, h: H.h };
   if (logo) drawImageContain(ctx, logo, logoBox);
   ctx.fillStyle = UI_COLORS.charcoal;
   const titleX = input.ratio === 'story' ? H.x + H.w / 2 : H.x + H.w;
   ctx.textAlign = input.ratio === 'story' ? 'center' : 'right';
-  const tY = input.ratio === 'story' ? H.y + H.h * 0.62 + 10 : H.y + 24;
+  const tY = input.ratio === 'story' ? H.y + STORY_LOGO_H + 10 : H.y + 24;
   ctx.textBaseline = 'top';
   ctx.font = `${Math.round(30 * s)}px ${FONT_EN}`;
   ctx.fillStyle = UI_COLORS.peach;

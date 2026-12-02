@@ -1,14 +1,19 @@
 // Bottom toolbar: 6 tools (approved PNG icons) + option strip + undo (own ops only).
 import type { ReactNode } from 'react';
 import {
+  BOX_SHAPE_LABELS,
+  BOX_SHAPES,
+  BOX_SIZES,
   LIMITS,
   MATERIAL_COLORS,
   PATTERNS,
   PEN_WIDTHS,
   RIBBON_TYPES,
+  ROTATE_STEP_DEG,
   STICKERS,
   TAPE_TYPES,
   TOOLS,
+  type BoxShape,
   type PatternId,
   type RibbonType,
   type TapeType,
@@ -18,6 +23,7 @@ import { assetUrl } from '../../assets';
 import { AssetImg } from '../components';
 import { audio } from '../../audio/audio';
 import { TOOL_SIZE_RANGES, type ToolOptions } from '../../game';
+import { formatDeg, ribbonOrientation, stepDeg } from '../rotation';
 
 const COLOR_NAMES = [
   '코랄 핑크', '연분홍', '살구 레드', '피치', '레몬', '크림 옐로', '연두', '민트',
@@ -32,8 +38,12 @@ const STICKER_LABEL: Record<string, string> = {
   gift: '선물', rainbow: '무지개', cat: '고양이', cherry: '체리', crown: '왕관', moon: '달', music: '음표', rabbit: '토끼',
   sparkle: '반짝', star: '별', cloud: '구름', paw: '발자국',
 };
+export const PAPER_MODE_LABEL = { full: '전체', patch: '부분', box: '상자' } as const;
+/** Box size chips: 5 absolute levels. */
+export const BOX_SIZE_LABEL = (n: number) => `${n}`;
+
 const TOOL_HINT: Record<ToolId, string> = {
-  paper: '전체: 탭하면 물건 전체를 감싸요. 부분: 탭한 곳에 붙여요.',
+  paper: '전체: 탭하면 물건 전체를 감싸요. 부분: 탭한 곳에 붙여요. 상자: 모양과 크기를 고르고 물건을 탭하면 상자에 담아요.',
   scissors: '탭한 곳의 포장을 잘라내요. 원래 물건은 다치지 않아요.',
   tape: '끌어서 테이프를 붙여요.',
   ribbon: '탭한 곳에 리본을 달아요.',
@@ -116,6 +126,45 @@ function Size({ label, value, min, max, onChange }: { label: string; value: numb
   );
 }
 
+/** ⟲ / ⟳ by ROTATE_STEP_DEG, current angle, reset 0°. Ribbon adds a quick 세로(0°)/가로(90°) toggle. */
+function Rotate({ value, onChange, ribbon }: { value: number; onChange: (deg: number) => void; ribbon?: boolean }) {
+  const orient = ribbon ? ribbonOrientation(value) : null;
+  const press = (deg: number) => {
+    audio.play('select');
+    onChange(deg);
+  };
+  return (
+    <>
+      {ribbon && (
+        <div className="group" role="radiogroup" aria-label="리본 방향">
+          <span className="group-label">방향</span>
+          <button type="button" role="radio" className="chip" aria-checked={orient === 'vertical'} data-silent onClick={() => press(0)}>
+            세로
+          </button>
+          <button type="button" role="radio" className="chip" aria-checked={orient === 'horizontal'} data-silent onClick={() => press(90)}>
+            가로
+          </button>
+        </div>
+      )}
+      <div className="group" role="group" aria-label="회전">
+        <span className="group-label">회전</span>
+        <button type="button" className="chip" aria-label={`왼쪽으로 ${ROTATE_STEP_DEG}도 회전`} data-silent onClick={() => press(stepDeg(value, -1))}>
+          <span aria-hidden="true">⟲</span>
+        </button>
+        <span className="rot-value" aria-live="polite" aria-label={`현재 각도 ${formatDeg(value)}`}>
+          {formatDeg(value)}
+        </span>
+        <button type="button" className="chip" aria-label={`오른쪽으로 ${ROTATE_STEP_DEG}도 회전`} data-silent onClick={() => press(stepDeg(value, 1))}>
+          <span aria-hidden="true">⟳</span>
+        </button>
+        <button type="button" className="chip" aria-label="회전 0도로 되돌리기" disabled={value === 0} data-silent onClick={() => press(0)}>
+          0°
+        </button>
+      </div>
+    </>
+  );
+}
+
 export function ToolOptionsRow({ tool, options, setOptions }: { tool: ToolId; options: ToolOptions; setOptions: (o: ToolOptions) => void }) {
   const set = <K extends keyof ToolOptions>(k: K, v: Partial<ToolOptions[K]>) => setOptions({ ...options, [k]: { ...options[k], ...v } });
   let body: ReactNode = null;
@@ -124,8 +173,22 @@ export function ToolOptionsRow({ tool, options, setOptions }: { tool: ToolId; op
       const o = options.paper;
       body = (
         <>
-          <Chips label="방식" value={o.mode} options={['full', 'patch'] as const} format={(v) => (v === 'full' ? '전체' : '부분')} onChange={(v) => set('paper', { mode: v })} />
+          <Chips label="방식" value={o.mode} options={['full', 'patch', 'box'] as const} format={(v) => PAPER_MODE_LABEL[v]} onChange={(v) => set('paper', { mode: v })} />
           {o.mode === 'patch' && <Size label="크기" value={o.size} {...TOOL_SIZE_RANGES.paper} onChange={(v) => set('paper', { size: v })} />}
+          {o.mode === 'patch' && <Rotate value={o.rotDeg} onChange={(v) => set('paper', { rotDeg: v })} />}
+          {o.mode === 'box' && (
+            <>
+              <Chips<BoxShape> label="모양" value={o.boxShape} options={BOX_SHAPES} format={(v) => BOX_SHAPE_LABELS[v]} onChange={(v) => set('paper', { boxShape: v })} />
+              <Chips<number>
+                label="상자 크기"
+                value={o.boxSize}
+                options={BOX_SIZES}
+                aria={(n) => `상자 크기 ${n}단계`}
+                format={BOX_SIZE_LABEL}
+                onChange={(v) => set('paper', { boxSize: v })}
+              />
+            </>
+          )}
           <Chips label="무늬" value={o.pattern} options={PATTERNS} format={(v) => PATTERN_LABEL[v]} onChange={(v) => set('paper', { pattern: v })} />
           <Colors label="색" value={o.color} onChange={(v) => set('paper', { color: v })} />
         </>
@@ -139,6 +202,7 @@ export function ToolOptionsRow({ tool, options, setOptions }: { tool: ToolId; op
       body = (
         <>
           <Chips label="종류" value={options.tape.type} options={TAPE_TYPES} format={(v) => TAPE_LABEL[v]} onChange={(v) => set('tape', { type: v })} />
+          <Rotate value={options.tape.rotDeg} onChange={(v) => set('tape', { rotDeg: v })} />
           {options.tape.type !== 'clear' && <Colors label="색" value={options.tape.color} onChange={(v) => set('tape', { color: v })} />}
         </>
       );
@@ -147,6 +211,7 @@ export function ToolOptionsRow({ tool, options, setOptions }: { tool: ToolId; op
       body = (
         <>
           <Chips label="종류" value={options.ribbon.type} options={RIBBON_TYPES} format={(v) => RIBBON_LABEL[v]} onChange={(v) => set('ribbon', { type: v })} />
+          <Rotate ribbon value={options.ribbon.rotDeg} onChange={(v) => set('ribbon', { rotDeg: v })} />
           <Colors label="색" value={options.ribbon.color} onChange={(v) => set('ribbon', { color: v })} />
         </>
       );
@@ -155,6 +220,7 @@ export function ToolOptionsRow({ tool, options, setOptions }: { tool: ToolId; op
       body = (
         <>
           <Size label="크기" value={options.sticker.size} {...TOOL_SIZE_RANGES.sticker} onChange={(v) => set('sticker', { size: v })} />
+          <Rotate value={options.sticker.rotDeg} onChange={(v) => set('sticker', { rotDeg: v })} />
           <Chips
             label="스티커"
             value={options.sticker.id}
@@ -184,6 +250,7 @@ export function ToolOptionsRow({ tool, options, setOptions }: { tool: ToolId; op
               />
             </label>
           )}
+          {o.mode === 'text' && <Rotate value={o.rotDeg} onChange={(v) => set('pen', { rotDeg: v })} />}
           <Chips
             label="굵기"
             value={o.width}
